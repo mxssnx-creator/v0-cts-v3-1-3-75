@@ -58,25 +58,27 @@ function score(tape, fold, cost) {
     const net = gross - cost
     while (visible < tape.length && tape[visible][1] < entry) {
       const prevNet = tape[visible++][2] - cost
-      gain.push(gain.at(-1) + Math.max(prevNet, 0))
-      loss.push(loss.at(-1) + Math.max(-prevNet, 0))
+      gain.push(gain[visible - 1] + Math.max(prevNet, 0))
+      loss.push(loss[visible - 1] + Math.max(-prevNet, 0))
     }
     if (entry < from) continue
-    windows.forEach(([long, short, last], index) => {
+    const hour = Math.floor(exit / 60)
+    const profit = Math.max(net, 0), draw = Math.max(-net, 0)
+    for (let index = 0; index < windows.length; index++) {
+      const [long, short, last] = windows[index]
       const beforeLast = visible - last, beforeShort = beforeLast - short, beforeLong = beforeShort - long
       if (beforeLong < 0 || pfBlock(beforeLong, beforeShort, false) < 1.25 ||
           pfBlock(beforeShort, beforeLast, false) < 1.15 ||
-          (last && pfBlock(beforeLast, visible, true) < 1.15)) return
+          (last && pfBlock(beforeLast, visible, true) < 1.15)) continue
       const out = results[index], track = equity[index]
       out.n++
-      out.gain += Math.max(net, 0)
-      out.loss += Math.max(-net, 0)
+      out.gain += profit
+      out.loss += draw
       track.net += net
       track.peak = Math.max(track.peak, track.net)
       out.dd = Math.max(out.dd, track.peak - track.net)
-      const hour = Math.floor(exit / 60)
       track.hours.set(hour, (track.hours.get(hour) ?? 0) + net)
-    })
+    }
   }
   results.forEach((value, i) => {
     value.activeHours = equity[i].hours.size
@@ -114,8 +116,14 @@ for (const file of files) {
   const results = {}
   for (const [profileIndex, tape] of signals.entries()) {
     for (const [name, target, stop, hold] of ranges) {
+      // Folds sharing a warmup start have identical fills. Score each cutoff independently.
+      let priorStart, sides
       folds.forEach((fold, f) => {
-        directionalTapes(bars, tape, target, stop, hold, fold[0]).forEach((sideTape, side) => {
+        if (fold[0] !== priorStart) {
+          priorStart = fold[0]
+          sides = directionalTapes(bars, tape, target, stop, hold, priorStart)
+        }
+        sides.forEach((sideTape, side) => {
           costs.forEach((cost, c) => {
             score(sideTape, fold, cost).forEach((item, w) => {
               if (item.n) (results[[profileIndex, name, side, c, w].join('|')] ??= {})[f] = item
